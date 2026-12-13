@@ -27,9 +27,14 @@ members = [
     "edge-node/apps/nodectl",
     "edge-node/input/runtimes/polling",
 ]
+exclude = ["vendor/rumqttc"]
 resolver = "3"
 
 [workspace.package]
 version = "0.4.0"
 license = "Apache-2.0"
 repository = "https://github.com/w-pinkietech/iotkit"
+
+[patch.crates-io]
+# Remove when a release includes the webpki update from https://github.com/bytebeamio/rumqtt/pull/1037.
+rumqttc = { path = "vendor/rumqttc" }

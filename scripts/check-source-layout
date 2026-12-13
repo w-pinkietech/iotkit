@@ -46,6 +46,8 @@ def main() -> int:
         relative = path.relative_to(ROOT)
         if any(part in IGNORED_PARTS for part in relative.parts):
             continue
+        if relative.is_relative_to("vendor/rumqttc"):
+            continue
         if "src" not in relative.parts:
             continue
 
