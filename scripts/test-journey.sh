@@ -12,7 +12,8 @@
 #       explicit reset starts a new series, deletion clears the retained value,
 #       storage failure -> degraded -> online, SIGTERM -> graceful offline.
 #
-# Requirements: bash, python3, mosquitto + mosquitto_pub/mosquitto_sub on PATH,
+# Requirements: bash, python3 and mosquitto_pub/mosquitto_sub on PATH;
+# a local mosquitto broker or Docker with IOTKIT_TEST_BROKER=docker;
 # and either cargo (builds the two binaries) or IOTKIT_JOURNEY_BIN_DIR pointing
 # at a directory with iotkit-edge-node and iotkit-edge-nodectl.
 set -euo pipefail
@@ -29,6 +30,7 @@ state_topic=$(observation_topic sample-contact state)
 count_topic=$(observation_topic sample-cycles accumulated-count)
 
 broker_pid=""
+broker_container=""
 node_pid=""
 sub_pids=()
 stage="starting"
@@ -39,6 +41,9 @@ cleanup() {
   if ((status != 0)); then
     echo "journey failed while: $stage" >&2
     [[ -f "$scratch/node.log" ]] && { echo "--- node.log (tail) ---" >&2; tail -n 40 "$scratch/node.log" >&2; }
+    if [[ -n "$broker_container" ]]; then
+      docker logs "$broker_container" >"$scratch/broker-$broker_run.log" 2>&1 || true
+    fi
     for log in "$scratch"/broker-*.log; do
       [[ -f "$log" ]] && { echo "--- $(basename "$log") (tail) ---" >&2; tail -n 20 "$log" >&2; }
     done
@@ -46,12 +51,23 @@ cleanup() {
   [[ -n "$node_pid" ]] && kill -9 "$node_pid" 2>/dev/null || true
   for pid in "${sub_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   [[ -n "$broker_pid" ]] && kill "$broker_pid" 2>/dev/null || true
+  [[ -n "$broker_container" ]] && docker rm -f "$broker_container" >/dev/null 2>&1 || true
   rm -rf "$scratch"
 }
 trap cleanup EXIT
 
-for tool in python3 mosquitto mosquitto_pub mosquitto_sub; do
-  command -v "$tool" >/dev/null || { echo "$tool is required (apt-get install mosquitto mosquitto-clients)" >&2; exit 1; }
+broker_mode=${IOTKIT_TEST_BROKER:-local}
+case "$broker_mode" in
+  docker)
+    broker_tool=docker
+    # shellcheck disable=SC1091
+    source "$repo_root/deploy/mosquitto-image.env"
+    ;;
+  local) broker_tool=mosquitto ;;
+  *) echo "IOTKIT_TEST_BROKER must be local or docker" >&2; exit 1 ;;
+esac
+for tool in python3 "$broker_tool" mosquitto_pub mosquitto_sub; do
+  command -v "$tool" >/dev/null || { echo "$tool is required" >&2; exit 1; }
 done
 
 # ── binaries ─────────────────────────────────────────────────────────────────
@@ -106,22 +122,43 @@ outbox_at_least() { (( $(outbox_count) >= $1 )); }
 broker_run=0
 broker_start() {
   broker_run=$((broker_run + 1))
+  local listener="$port 127.0.0.1" log_dest="file $scratch/broker-$broker_run.log"
+  if [[ "$broker_mode" == docker ]]; then
+    listener="1883 0.0.0.0"
+    log_dest=stdout
+  fi
   cat >"$scratch/mosquitto.conf" <<EOF
-listener $port 127.0.0.1
+listener $listener
 allow_anonymous true
 persistence false
 log_type all
-log_dest file $scratch/broker-$broker_run.log
+log_dest $log_dest
 EOF
-  mosquitto -c "$scratch/mosquitto.conf" &
-  broker_pid=$!
+  if [[ "$broker_mode" == docker ]]; then
+    chmod 644 "$scratch/mosquitto.conf"
+    broker_container="iotkit-journey-$$-$broker_run"
+    docker run -d --name "$broker_container" \
+      -p "127.0.0.1:$port:1883" \
+      -v "$scratch/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
+      "$IOTKIT_MOSQUITTO_IMAGE" >/dev/null
+  else
+    mosquitto -c "$scratch/mosquitto.conf" &
+    broker_pid=$!
+  fi
   wait_for 10 "broker $broker_run accepts connections" \
     mosquitto_pub -h 127.0.0.1 -p "$port" -t "journey/ready" -m ready -q 1
 }
 broker_stop() {
-  kill "$broker_pid"
-  wait "$broker_pid" 2>/dev/null || true
-  broker_pid=""
+  if [[ "$broker_mode" == docker ]]; then
+    docker stop "$broker_container" >/dev/null
+    docker logs "$broker_container" >"$scratch/broker-$broker_run.log" 2>&1
+    docker rm "$broker_container" >/dev/null
+    broker_container=""
+  else
+    kill "$broker_pid"
+    wait "$broker_pid" 2>/dev/null || true
+    broker_pid=""
+  fi
 }
 
 # subscribe_ready <file>: an independent consumer capturing
@@ -265,6 +302,9 @@ broker_start
 wait_for 20 "outbox converges after the Broker returns" outbox_is 0
 # The Broker's own log is the deterministic record of what IoTKit sent after
 # reconnecting: the status comes first, then the backlog.
+if [[ "$broker_mode" == docker ]]; then
+  docker logs "$broker_container" >"$scratch/broker-2.log" 2>&1
+fi
 first_after_reconnect=$(grep -m1 "Received PUBLISH from iotkit-edge-node-$node_id" "$scratch/broker-2.log" || true)
 check "status is published before the outbox after reconnecting" \
   "yes" "$([[ "$first_after_reconnect" == *"'$status_topic'"* ]] && echo yes || echo "no: $first_after_reconnect")"
