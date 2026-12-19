@@ -236,9 +236,9 @@ impl ExposureSnapshot {
             return Err(ListenerError::Io(io::Error::last_os_error()));
         }
         let mut current = head;
-        while !current.is_null() {
-            // SAFETY: `current` belongs to the live getifaddrs list.
-            let entry = unsafe { &*current };
+        // SAFETY: `current` is null or belongs to the live getifaddrs list, which is
+        // freed only after traversal. `as_ref` checks null before creating a reference.
+        while let Some(entry) = unsafe { current.as_ref() } {
             if !entry.ifa_name.is_null() && !entry.ifa_addr.is_null() {
                 // SAFETY: ifa_name is a NUL-terminated C string by contract.
                 let name = unsafe { std::ffi::CStr::from_ptr(entry.ifa_name) };

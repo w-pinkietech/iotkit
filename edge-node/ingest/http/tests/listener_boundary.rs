@@ -127,7 +127,11 @@ fn trusted_os_inventory_producer_observes_the_named_interface() {
         Err(error) => panic!("test host must expose loopback: {error}"),
     };
     assert_eq!(exposure.interface(), "lo");
-    assert!(exposure.addresses().iter().any(IpAddr::is_loopback));
+    assert!(
+        exposure
+            .addresses()
+            .contains(&IpAddr::V4(Ipv4Addr::LOCALHOST))
+    );
 
     let mut config = private_config(
         "127.0.0.1:0".parse().unwrap(),
@@ -137,6 +141,19 @@ fn trusted_os_inventory_producer_observes_the_named_interface() {
     config.interface = "lo".into();
     ValidatedListenerConfig::new_for_test(config, &exposure)
         .unwrap_or_else(|error| panic!("specific loopback inventory must validate: {error}"));
+}
+
+#[test]
+fn trusted_os_inventory_producer_rejects_a_missing_interface() {
+    match ExposureSnapshot::from_os("iotkit-interface-that-does-not-exist") {
+        Err(crate::ListenerError::UnapprovedInterface) => {}
+        Err(crate::ListenerError::Io(error))
+            if error.kind() == std::io::ErrorKind::PermissionDenied =>
+        {
+            eprintln!("ENVIRONMENTAL SKIP: sandbox denied OS interface inventory");
+        }
+        _ => panic!("missing interface must not produce an approved inventory"),
+    }
 }
 
 #[tokio::test]
