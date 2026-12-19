@@ -172,6 +172,8 @@ jobs:
     name: journey (L1 minimal loop, L2 fault injection)
     runs-on: ubuntu-latest
     env:
+      # Ubuntu host AppArmor does not allow Mosquitto to read test configs in /tmp.
+      IOTKIT_TEST_BROKER: docker
       # cargo build of the edge node, and python3 payload checks.
       MISE_ENABLE_TOOLS: rust,python
     steps:
@@ -185,9 +187,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libudev-dev mosquitto mosquitto-clients
-          # The package starts a system broker; the journey runs its own.
-          sudo systemctl stop mosquitto || true
+          sudo apt-get install -y pkg-config libudev-dev mosquitto-clients
 
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2

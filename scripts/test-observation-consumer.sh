@@ -11,7 +11,8 @@
 # replaces mosquitto_pub with the IoTKit process.
 #
 # Broker: a local `mosquitto` binary when present, otherwise the pinned
-# eclipse-mosquitto image through docker. Clients: mosquitto_pub/mosquitto_sub
+# eclipse-mosquitto image through Docker (forced by IOTKIT_TEST_BROKER=docker).
+# Clients: mosquitto_pub/mosquitto_sub
 # from the same source.
 set -euo pipefail
 
@@ -38,7 +39,7 @@ trap cleanup EXIT
 
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
 
-if command -v mosquitto >/dev/null && command -v mosquitto_pub >/dev/null && command -v mosquitto_sub >/dev/null; then
+if [[ "${IOTKIT_TEST_BROKER:-}" != docker ]] && command -v mosquitto >/dev/null && command -v mosquitto_pub >/dev/null && command -v mosquitto_sub >/dev/null; then
   mode=local
   cat >"$scratch/mosquitto.conf" <<EOF
 listener $port 127.0.0.1
@@ -65,6 +66,7 @@ persistence false
 log_dest stdout
 EOF
   container="iotkit-observation-consumer-$$"
+  chmod 644 "$scratch/mosquitto.conf"
   docker run -d --rm --name "$container" \
     -v "$scratch/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro" \
     "$IOTKIT_MOSQUITTO_IMAGE" >/dev/null
