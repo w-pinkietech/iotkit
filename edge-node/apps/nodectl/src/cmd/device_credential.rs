@@ -171,10 +171,10 @@ pub(crate) fn preview_confirm_and_bind_capacity_debt(
     params: &mut Value,
     yes: bool,
 ) -> AppResult<()> {
-    let preview = invoke(conn, op, params.clone(), true, true)?;
-    confirm_capacity_debt(preview.metadata(), yes)?;
+    let preview = invoke(conn, op, params.clone(), true, true)?.into_public()?;
+    confirm_capacity_debt(&preview, yes)?;
     capacity_preview_race_hook()?;
-    bind_capacity_approval(params, preview.metadata())
+    bind_capacity_approval(params, &preview)
 }
 
 pub(crate) fn invoke(

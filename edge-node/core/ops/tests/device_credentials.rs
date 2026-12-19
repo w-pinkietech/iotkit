@@ -278,6 +278,63 @@ fn migration_enforces_current_pending_uniqueness_hash_size_and_registered_scopes
 }
 
 #[test]
+fn production_dispatch_debug_and_metadata_redact_one_time_credentials() {
+    let db = iotkit_core_storage::init_db_memory(&all_migrations()).unwrap();
+    db.with_conn_sync(|conn| {
+        let (_sid, principal) = seed_principal(conn, "dispatch-redaction");
+        for (op, reason) in [
+            ("device_credential.issue", "manual_issue"),
+            ("device_credential.reissue", "credential_reissue"),
+        ] {
+            let result = dispatch(
+                conn,
+                standard_catalog(),
+                request(
+                    op,
+                    json!({"principal_id":principal,"reason_code":reason}),
+                    false,
+                    ActorKind::LocalCli,
+                    false,
+                ),
+            );
+            let wrapped_debug = format!("{result:?}");
+            let result = result.unwrap();
+            let dispatch_debug = format!("{result:?}");
+            let metadata_json = serde_json::to_string(result.metadata()).unwrap();
+            let iotkit_core_ops::DispatchResult::DeviceCredential(presentation) = result else {
+                panic!("credential operation must return a one-time presentation");
+            };
+            let presentation_debug = format!("{presentation:?}");
+            let (metadata, plaintext) = presentation.consume();
+            let credential_id = metadata["credential_id"].as_str().unwrap();
+            let hash: Vec<u8> = conn.query_row(
+                "SELECT token_hash FROM device_credentials WHERE credential_id=?1",
+                [credential_id],
+                |row| row.get(0),
+            )?;
+            let hash_hex = hash
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+
+            assert!(plaintext.starts_with("ikd_"));
+            for rendered in [
+                wrapped_debug,
+                dispatch_debug,
+                presentation_debug,
+                metadata_json,
+            ] {
+                assert!(!rendered.contains(plaintext.as_str()));
+                assert!(!rendered.contains(&hash_hex));
+                assert!(!rendered.contains("token_hash"));
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn issue_authenticate_revoke_is_constant_time_checked_and_presentation_is_redacted() {
     let db = iotkit_core_storage::init_db_memory(&all_migrations()).unwrap();
     db.with_conn_sync(|conn| {
@@ -490,6 +547,10 @@ fn bind_capacity_approval(
         request(op, params.clone(), true, ActorKind::LocalCli, true),
     )
     .unwrap();
+    assert!(matches!(
+        &preview,
+        iotkit_core_ops::DispatchResult::Public(_)
+    ));
     let object = params.as_object_mut().unwrap();
     for (expected, shown) in [
         ("expected_required_steady_units", "required_steady_units"),
