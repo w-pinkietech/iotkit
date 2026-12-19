@@ -18,11 +18,8 @@ pub fn client_with_certificate(
         .unwrap()
 }
 
-pub fn trusted_client(data_dir: &Path, address: SocketAddr) -> (reqwest::Client, String) {
+pub fn trusted_client(data_dir: &Path, address: SocketAddr) -> reqwest::Client {
     let pem = std::fs::read(data_dir.join("tls/cert.pem")).unwrap();
     let certificate = reqwest::Certificate::from_pem(&pem).unwrap();
-    (
-        client_with_certificate(address, certificate),
-        format!("https://{SERVER_NAME}:{}", address.port()),
-    )
+    client_with_certificate(address, certificate)
 }

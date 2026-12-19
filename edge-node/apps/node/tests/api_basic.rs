@@ -168,7 +168,11 @@ async fn box_setup_session_throttle_and_graceful_shutdown() {
     )
     .await
     .unwrap();
-    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let client = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let base = format!(
+        "https://iotkit-edge-node.local:{}",
+        handle.local_addr.port()
+    );
 
     let unrelated =
         rcgen::generate_simple_self_signed(vec!["iotkit-edge-node.local".into()]).unwrap();
@@ -426,7 +430,11 @@ async fn network_passphrase_setup_route_is_absent() {
     )
     .await
     .unwrap();
-    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let client = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let base = format!(
+        "https://iotkit-edge-node.local:{}",
+        handle.local_addr.port()
+    );
 
     let session: Value = client
         .post(format!("{base}/api/v1/session"))

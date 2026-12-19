@@ -158,7 +158,11 @@ async fn ops_catalog_dispatch_step_up_and_audit_behaviour() {
     )
     .await
     .unwrap();
-    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let client = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let base = format!(
+        "https://iotkit-edge-node.local:{}",
+        handle.local_addr.port()
+    );
 
     let unauthenticated_catalog = client
         .get(format!("{base}/api/v1/ops"))

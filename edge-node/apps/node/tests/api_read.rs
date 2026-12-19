@@ -191,7 +191,11 @@ async fn protected_read_routes_match_setup_and_bearer_matrix() {
     )
     .await
     .unwrap();
-    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let client = api_tls::trusted_client(dir.path(), handle.local_addr);
+    let base = format!(
+        "https://iotkit-edge-node.local:{}",
+        handle.local_addr.port()
+    );
 
     let session: Value = client
         .post(format!("{base}/api/v1/session"))
