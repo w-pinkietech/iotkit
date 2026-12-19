@@ -1,3 +1,6 @@
+#[path = "support/api_tls.rs"]
+mod api_tls;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -155,11 +158,7 @@ async fn ops_catalog_dispatch_step_up_and_audit_behaviour() {
     )
     .await
     .unwrap();
-    let base = format!("https://{}", handle.local_addr);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap();
+    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
 
     let unauthenticated_catalog = client
         .get(format!("{base}/api/v1/ops"))

@@ -1,3 +1,6 @@
+#[path = "support/api_tls.rs"]
+mod api_tls;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -188,11 +191,7 @@ async fn protected_read_routes_match_setup_and_bearer_matrix() {
     )
     .await
     .unwrap();
-    let base = format!("https://{}", handle.local_addr);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap();
+    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
 
     let session: Value = client
         .post(format!("{base}/api/v1/session"))

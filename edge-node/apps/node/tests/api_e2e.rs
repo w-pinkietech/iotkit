@@ -1,3 +1,6 @@
+#[path = "support/api_tls.rs"]
+mod api_tls;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -104,11 +107,7 @@ async fn acceptance_setup_session_approve_sighting_and_api_health_cleanup() {
     )
     .await
     .unwrap();
-    let base = format!("https://{}", handle.local_addr);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap();
+    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
 
     let box_before: Value = client
         .get(format!("{base}/api/v1/box"))

@@ -1,3 +1,6 @@
+#[path = "support/api_tls.rs"]
+mod api_tls;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -124,6 +127,26 @@ async fn shutdown(handle: ApiHandle) {
         .expect("api task should not panic");
 }
 
+fn certificate_error(error: &reqwest::Error) -> &rustls::CertificateError {
+    assert!(error.is_connect());
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if let Some(rustls::Error::InvalidCertificate(error)) =
+            error.downcast_ref::<rustls::Error>()
+        {
+            return error;
+        }
+        source = if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            error
+                .get_ref()
+                .map(|error| error as &(dyn std::error::Error + 'static))
+        } else {
+            error.source()
+        };
+    }
+    panic!("request must fail because certificate verification rejected the server");
+}
+
 #[tokio::test]
 async fn box_setup_session_throttle_and_graceful_shutdown() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -145,11 +168,32 @@ async fn box_setup_session_throttle_and_graceful_shutdown() {
     )
     .await
     .unwrap();
-    let base = format!("https://{}", handle.local_addr);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap();
+    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
+
+    let unrelated =
+        rcgen::generate_simple_self_signed(vec!["iotkit-edge-node.local".into()]).unwrap();
+    let unrelated = reqwest::Certificate::from_pem(unrelated.cert.pem().as_bytes()).unwrap();
+    let untrusted_client = api_tls::client_with_certificate(handle.local_addr, unrelated);
+    let untrusted = untrusted_client
+        .get(format!("{base}/api/v1/box"))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        certificate_error(&untrusted),
+        rustls::CertificateError::UnknownIssuer
+    ));
+
+    let wrong_hostname = client
+        .get(format!("https://{}/api/v1/box", handle.local_addr))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        certificate_error(&wrong_hostname),
+        rustls::CertificateError::NotValidForName
+            | rustls::CertificateError::NotValidForNameContext { .. }
+    ));
 
     let box_before: Value = client
         .get(format!("{base}/api/v1/box"))
@@ -382,11 +426,7 @@ async fn network_passphrase_setup_route_is_absent() {
     )
     .await
     .unwrap();
-    let base = format!("https://{}", handle.local_addr);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap();
+    let (client, base) = api_tls::trusted_client(dir.path(), handle.local_addr);
 
     let session: Value = client
         .post(format!("{base}/api/v1/session"))
