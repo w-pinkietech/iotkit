@@ -35,22 +35,30 @@ fn device_add_and_credential_cli_show_plaintext_once_and_drive_make_before_break
         "--hardware-id",
         "cli-credential-device",
     ]);
-    assert!(String::from_utf8_lossy(&add.stderr).contains("shown once"));
-    assert!(String::from_utf8_lossy(&add.stderr).contains("revoke"));
-    let first = assert_success(add).trim().to_string();
+    assert!(add.status.success(), "device add must succeed");
+    let add_stderr = std::str::from_utf8(&add.stderr).unwrap();
+    assert!(add_stderr.contains("shown once"));
+    assert!(add_stderr.contains("revoke"));
+    let add_stdout = std::str::from_utf8(&add.stdout).unwrap();
+    assert_eq!(add_stdout.lines().count(), 1);
+    let first = add_stdout.trim().to_string();
     assert!(first.starts_with("ikd_"));
+    assert!(!add_stderr.contains(&first));
 
     let audit_before_list: i64 = rusqlite::Connection::open(&db_path)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM ledger_events", [], |row| row.get(0))
         .unwrap();
 
-    let list = assert_success(run(&[
+    let listed = run(&[
         "--db",
         db_path.to_str().unwrap(),
         "device-credential",
         "list",
-    ]));
+    ]);
+    assert!(listed.status.success(), "credential list must succeed");
+    let list = std::str::from_utf8(&listed.stdout).unwrap();
+    assert!(!String::from_utf8_lossy(&listed.stderr).contains(&first));
     let audit_after_list: i64 = rusqlite::Connection::open(&db_path)
         .unwrap()
         .query_row("SELECT COUNT(*) FROM ledger_events", [], |row| row.get(0))
@@ -71,7 +79,7 @@ fn device_add_and_credential_cli_show_plaintext_once_and_drive_make_before_break
         .unwrap()
         .to_string();
 
-    let reissue = assert_success(run(&[
+    let reissue = run(&[
         "--db",
         db_path.to_str().unwrap(),
         "device-credential",
@@ -80,10 +88,17 @@ fn device_add_and_credential_cli_show_plaintext_once_and_drive_make_before_break
         &principal,
         "--reason-code",
         "credential_reissue",
-    ]));
-    let pending = reissue.trim().to_string();
+    ]);
+    assert!(reissue.status.success(), "credential reissue must succeed");
+    let reissue_stdout = std::str::from_utf8(&reissue.stdout).unwrap();
+    assert_eq!(reissue_stdout.lines().count(), 1);
+    let pending = reissue_stdout.trim().to_string();
     assert!(pending.starts_with("ikd_"));
-    assert_ne!(pending, first);
+    assert!(pending != first);
+    let reissue_stderr = std::str::from_utf8(&reissue.stderr).unwrap();
+    assert!(!reissue_stderr.contains(&first));
+    assert!(!reissue_stderr.contains(&pending));
+    assert!(!add_stderr.contains(&pending));
     let second = run(&[
         "--db",
         db_path.to_str().unwrap(),
@@ -96,6 +111,26 @@ fn device_add_and_credential_cli_show_plaintext_once_and_drive_make_before_break
     ]);
     assert!(!second.status.success());
     assert!(!String::from_utf8_lossy(&second.stderr).contains(&pending));
+    assert!(!String::from_utf8_lossy(&second.stderr).contains(&first));
+    assert!(!String::from_utf8_lossy(&second.stdout).contains(&pending));
+    assert!(!String::from_utf8_lossy(&second.stdout).contains(&first));
+
+    let listed_pending = run(&[
+        "--db",
+        db_path.to_str().unwrap(),
+        "device-credential",
+        "list",
+    ]);
+    assert!(
+        listed_pending.status.success(),
+        "credential list must succeed"
+    );
+    for output in [&listed_pending.stdout, &listed_pending.stderr] {
+        let output = std::str::from_utf8(output).unwrap();
+        assert!(!output.contains(&first));
+        assert!(!output.contains(&pending));
+        assert!(!output.contains("token_hash"));
+    }
 
     let conn = rusqlite::Connection::open(&db_path).unwrap();
     assert!(
@@ -153,6 +188,29 @@ fn device_add_and_credential_cli_show_plaintext_once_and_drive_make_before_break
     assert!(!audit.contains(&first));
     assert!(!audit.contains(&pending));
     assert!(!audit.contains("token_hash"));
+    let mut hashes = conn
+        .prepare("SELECT token_hash FROM device_credentials")
+        .unwrap();
+    for hash in hashes
+        .query_map([], |row| row.get::<_, Vec<u8>>(0))
+        .unwrap()
+    {
+        let hash_hex = hash
+            .unwrap()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        for output in [
+            add_stderr,
+            reissue_stderr,
+            list,
+            std::str::from_utf8(&listed_pending.stdout).unwrap(),
+            std::str::from_utf8(&listed_pending.stderr).unwrap(),
+            &audit,
+        ] {
+            assert!(!output.contains(&hash_hex));
+        }
+    }
 }
 
 #[test]
