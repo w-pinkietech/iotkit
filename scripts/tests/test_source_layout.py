@@ -59,19 +59,52 @@ class SourceLayoutTests(unittest.TestCase):
         status, output = self.check_source("pub(crate) mod implementation {}\n")
         self.assertEqual(status, 0, output)
 
+    def test_nested_comments_and_attribute_delimiters(self):
+        for source in [
+            "#[cfg(test)] /* outer /* inner */ tail */ mod tests {}",
+            '#[cfg(test)] #[doc = "] is quoted"] mod tests {}',
+            r'#[cfg(test)] #[doc = "escaped \" ] inside"] mod tests {}',
+            "#[cfg(test)] #[attribute([one, [two]])] mod tests {}",
+            "#[cfg(test)] #[attribute(/* outer /* inner */ tail */ [one])] mod tests {}",
+            "#[cfg(test)] #[cfg(test)] pub(in crate::module) mod tests {}",
+        ]:
+            with self.subTest(source=source):
+                self.assertTrue(layout.has_inline_test_module(source))
+
+    def test_module_boundaries_and_unterminated_decorations(self):
+        for source in [
+            "#[cfg(test)] module tests {}",
+            "#[cfg(test)] mod_tests {}",
+            "#[cfg(test)] pubmod tests {}",
+            "#[cfg(test)] mod tests;",
+            "#[cfg(test)] /* unclosed /* nested */",
+            "#[cfg(test)] #[attribute([one])",
+            '#[cfg(test)] #[doc = "unclosed ] mod tests {}',
+        ]:
+            with self.subTest(source=source):
+                self.assertFalse(layout.has_inline_test_module(source))
+        self.assertTrue(
+            layout.has_inline_test_module(
+                "#[cfg(test)] mod external; #[cfg(test)] mod inline {}"
+            )
+        )
+
     def test_long_comments_and_unterminated_comments_finish(self):
         command = [
             sys.executable,
             "-c",
             "import runpy, sys; "
-            "pattern = runpy.run_path(sys.argv[1])['INLINE_TEST_MODULE']; "
-            "print(int(bool(pattern.search(sys.stdin.read()))))",
+            "detect = runpy.run_path(sys.argv[1])['has_inline_test_module']; "
+            "print(int(detect(sys.stdin.read())))",
             str(SCRIPT),
         ]
         for source, expected in [
             ("#[cfg(test)]/*" + "*//*" * 100_000, "0\n"),
             ("#[cfg(test)] /*" + "x" * 100_000, "0\n"),
             ("#[cfg(test)]" + " /* comment */ " * 100_000 + "mod tests {}", "1\n"),
+            ("#[cfg(test)]" + "/*" * 100_000, "0\n"),
+            ("#[cfg(test)]" * 100_000 + "mod tests;", "0\n"),
+            ("#[cfg(test)]" * 100_000 + "mod tests {}", "1\n"),
         ]:
             with self.subTest(expected=expected, length=len(source)):
                 result = subprocess.run(

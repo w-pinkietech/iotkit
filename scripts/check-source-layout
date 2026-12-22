@@ -8,18 +8,100 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IGNORED_PARTS = {".git", ".worktrees", "target"}
-INLINE_TEST_MODULE = re.compile(
-    r"#\[cfg\(test\)\](?:(?:\s|//[^\n]*\n|/\*.*?\*/)*+#\[[^\]]+\])*"
-    r"(?:\s|//[^\n]*\n|/\*.*?\*/)*+(?:pub(?:\([^)]*\))?\s+)?"
-    r"mod\s+[A-Za-z0-9_]+\s*\{",
-    re.MULTILINE | re.DOTALL,
-)
 EXTERNAL_TEST_MODULE = re.compile(
     r"(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z0-9_]+\s*;\s*$"
 )
 TEST_MODULE_IMPORT = re.compile(
     r"(?:pub(?:\([^)]*\))?\s+)?use\s+[A-Za-z0-9_:]+(?:::\{[^}]+\})?\s*;\s*$"
 )
+
+
+def skip_trivia(source: str, position: int) -> int:
+    while position < len(source):
+        if source[position].isspace():
+            position += 1
+        elif source.startswith("//", position):
+            end = source.find("\n", position + 2)
+            position = len(source) if end < 0 else end + 1
+        elif source.startswith("/*", position):
+            position += 2
+            depth = 1
+            while depth and position < len(source):
+                if source.startswith("/*", position):
+                    depth += 1
+                    position += 2
+                elif source.startswith("*/", position):
+                    depth -= 1
+                    position += 2
+                else:
+                    position += 1
+        else:
+            break
+    return position
+
+
+def skip_attribute(source: str, position: int) -> int:
+    position += 2  # #[
+    depth = 1
+    while depth and position < len(source):
+        position = skip_trivia(source, position)
+        if position == len(source):
+            break
+        character = source[position]
+        position += 1
+        if character == '"':
+            while position < len(source):
+                character = source[position]
+                position += 1
+                if character == "\\":
+                    position = min(position + 1, len(source))
+                elif character == '"':
+                    break
+        elif character == "[":
+            depth += 1
+        elif character == "]":
+            depth -= 1
+    return position
+
+
+def has_inline_test_module(source: str) -> bool:
+    """Scan each test attribute and its following decorations without backtracking."""
+    marker = "#[cfg(test)]"
+    identifier_characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+    position = 0
+    while (position := source.find(marker, position)) >= 0:
+        position += len(marker)
+        while True:
+            position = skip_trivia(source, position)
+            if not source.startswith("#[", position):
+                break
+            position = skip_attribute(source, position)
+
+        if source.startswith("pub", position):
+            position += 3
+            if source.startswith("(", position):
+                end = source.find(")", position + 1)
+                if end < 0:
+                    return False
+                position = end + 1
+            if position == len(source) or not source[position].isspace():
+                continue
+            position = skip_trivia(source, position)
+        if not source.startswith("mod", position):
+            continue
+        position += 3
+        if position == len(source) or not source[position].isspace():
+            continue
+        position = skip_trivia(source, position)
+        start = position
+        while position < len(source) and source[position] in identifier_characters:
+            position += 1
+        if position == start:
+            continue
+        position = skip_trivia(source, position)
+        if source.startswith("{", position):
+            return True
+    return False
 
 
 def test_only_items(source: str) -> list[tuple[int, str]]:
@@ -54,7 +136,7 @@ def main() -> int:
             errors.append(f"{relative}: test file is inside a product src directory")
 
         source = path.read_text(encoding="utf-8")
-        if INLINE_TEST_MODULE.search(source):
+        if has_inline_test_module(source):
             errors.append(f"{relative}: inline #[cfg(test)] module body is not allowed")
         for line, item in test_only_items(source):
             if EXTERNAL_TEST_MODULE.fullmatch(item) or TEST_MODULE_IMPORT.fullmatch(item):
