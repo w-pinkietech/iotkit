@@ -75,7 +75,9 @@ jobs:
         run: scripts/check-layers
 
       - name: Source/test layout
-        run: scripts/check-source-layout
+        run: |
+          scripts/check-source-layout
+          python3 -m unittest scripts.tests.test_source_layout
 
       - name: Battle-tested review catalog and routing
         run: |
